@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isPlayer(data) {
+      return isSignedIn() && (
+        request.auth.uid == data.players.wPK ||
+        request.auth.uid == data.players.wOTH ||
+        request.auth.uid == data.players.bPK ||
+        request.auth.uid == data.players.bOTH
+      );
+    }
+
+    match /games/{gameId} {
+      // Friends-with-link can read (v1).
+      allow read: if true;
+
+      // Create a game only if signed in.
+      allow create: if isSignedIn();
+
+      // Update only if you're one of the players.
+      // NOTE: This doesn't fully validate chess legality (done client-side in v1).
+      allow update: if isPlayer(resource.data);
+
+      // Optional: prevent deletes in v1
+      allow delete: if false;
+
+      match /moves/{moveId} {
+        allow read: if true;
+        allow create: if isSignedIn();
+        allow update, delete: if false;
+      }
+    }
+  }
+}
