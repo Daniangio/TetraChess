@@ -8,3 +8,5 @@ app/node_modules
 .env
 .env.local
 app/.env.local
+firebase-debug.log
+firestore-debug.log

@@ -1,39 +1,47 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ensureAnonAuth, maybeConnectEmulators } from "../firebase";
-import { createGameAndJoin, joinGame } from "../lib/firestoreGames";
-import type { Role } from "../types";
+import { createGameAndJoin, subscribeMyGames, type GameSummary } from "../lib/firestoreGames";
+import type { PlayerSlot } from "../types";
+import { slotLabelIT } from "../lib/chessRole";
+import { useAuthUser } from "../lib/useAuth";
 
 const LS_NAME = "tetrachess_name";
-const LS_ROLE = "tetrachess_role";
+const LS_SLOT = "tetrachess_slot";
 
-function roleLabel(role: Role) {
-  return role === "PK" ? "Pedoni" : "Pezzi + Re";
-}
+const SLOT_OPTIONS: PlayerSlot[] = ["wPK", "wOTH", "bPK", "bOTH"];
 
 export default function Home() {
   const nav = useNavigate();
-  const [uid, setUid] = useState<string | null>(null);
+  const { user } = useAuthUser();
+  const uid = user?.uid ?? null;
 
   const [name, setName] = useState<string>(() => localStorage.getItem(LS_NAME) ?? "");
-  const [preferredRole, setPreferredRole] = useState<Role>(() => (localStorage.getItem(LS_ROLE) as Role) ?? "PK");
+  const [preferredSlot, setPreferredSlot] = useState<PlayerSlot>(
+    () => (localStorage.getItem(LS_SLOT) as PlayerSlot) ?? "wPK"
+  );
 
-  const [joinId, setJoinId] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [myGames, setMyGames] = useState<GameSummary[]>([]);
 
   useEffect(() => {
-    maybeConnectEmulators();
-    ensureAnonAuth().then(setUid).catch((e) => setMsg(String(e)));
-  }, []);
+    if (!name.trim() && user?.displayName) {
+      setName(user.displayName);
+    }
+  }, [name, user]);
 
   useEffect(() => {
     localStorage.setItem(LS_NAME, name);
   }, [name]);
 
   useEffect(() => {
-    localStorage.setItem(LS_ROLE, preferredRole);
-  }, [preferredRole]);
+    localStorage.setItem(LS_SLOT, preferredSlot);
+  }, [preferredSlot]);
+
+  useEffect(() => {
+    if (!uid) return;
+    return subscribeMyGames(uid, setMyGames);
+  }, [uid]);
 
   const canProceed = useMemo(() => Boolean(uid) && !busy && name.trim().length > 0, [uid, busy, name]);
 
@@ -42,7 +50,7 @@ export default function Home() {
     setBusy(true);
     setMsg(null);
     try {
-      const gameId = await createGameAndJoin(uid, name, preferredRole);
+      const gameId = await createGameAndJoin(uid, name, preferredSlot);
       nav(`/game/${gameId}`);
     } catch (e) {
       setMsg(String(e));
@@ -51,22 +59,25 @@ export default function Home() {
     }
   }
 
-  async function onJoin() {
-    if (!uid) return;
-    const gameId = joinId.trim();
-    if (!gameId) return;
+  const gamesWithFlags = useMemo(() => {
+    if (!uid) return [];
+    return myGames.map((g) => {
+      const playerUids = Object.values(g.players ?? {});
+      const isPlayer = playerUids.includes(uid);
+      const isInvited = (g.invitedUids ?? []).includes(uid) && !isPlayer;
+      return { ...g, isPlayer, isInvited };
+    });
+  }, [myGames, uid]);
 
-    setBusy(true);
-    setMsg(null);
-    try {
-      await joinGame(gameId, uid, name, preferredRole);
-      nav(`/game/${gameId}`);
-    } catch (e) {
-      setMsg(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const activeGames = useMemo(
+    () => gamesWithFlags.filter((g) => g.status !== "completed"),
+    [gamesWithFlags]
+  );
+
+  const historyGames = useMemo(
+    () => gamesWithFlags.filter((g) => g.status === "completed" && g.isPlayer),
+    [gamesWithFlags]
+  );
 
   return (
     <div className="grid gap-6">
@@ -88,48 +99,67 @@ export default function Home() {
           </div>
 
           <div>
-            <div className="text-sm font-medium text-slate-700">Ruolo desiderato</div>
-            <div className="mt-2 flex flex-col gap-2">
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                <input
-                  type="radio"
-                  name="role"
-                  checked={preferredRole === "PK"}
-                  onChange={() => setPreferredRole("PK")}
-                />
-                <div>
-                  <div className="font-semibold">Pedoni</div>
-                  <div className="text-xs text-slate-500">Muovi solo i pedoni (quando tocca al ruolo)</div>
-                </div>
-              </label>
-
-              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-                <input
-                  type="radio"
-                  name="role"
-                  checked={preferredRole === "OTH"}
-                  onChange={() => setPreferredRole("OTH")}
-                />
-                <div>
-                  <div className="font-semibold">Pezzi + Re</div>
-                  <div className="text-xs text-slate-500">Muovi tutti i pezzi non-pedone + il Re</div>
-                </div>
-              </label>
+            <div className="text-sm font-medium text-slate-700">Posizione desiderata</div>
+            <div className="mt-2 grid gap-2">
+              {SLOT_OPTIONS.map((slot) => (
+                <label
+                  key={slot}
+                  className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2"
+                >
+                  <input
+                    type="radio"
+                    name="slot"
+                    checked={preferredSlot === slot}
+                    onChange={() => setPreferredSlot(slot)}
+                  />
+                  <div>
+                    <div className="font-semibold">{slotLabelIT(slot)}</div>
+                    <div className="text-xs text-slate-500">Scegli colore e ruolo</div>
+                  </div>
+                </label>
+              ))}
             </div>
           </div>
         </div>
 
         <div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">
-          <div className="font-semibold">Il tuo UID (anonimo)</div>
-          <div className="mt-1 font-mono text-xs">{uid ?? "Accesso anonimo in corso…"}</div>
+          <div className="font-semibold">Il tuo UID</div>
+          <div className="mt-1 font-mono text-xs">{uid ?? "Accesso in corso…"}</div>
         </div>
+      </div>
+
+      <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+        <div className="text-sm font-semibold text-slate-700">Le tue partite attive</div>
+        {activeGames.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-600">Nessuna partita in corso.</p>
+        ) : (
+          <div className="mt-3 grid gap-2">
+            {activeGames.map((g) => (
+              <button
+                key={g.id}
+                onClick={() => nav(`/game/${g.id}`)}
+                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-sm shadow-sm hover:bg-slate-50"
+              >
+                <div>
+                  <div className="font-semibold text-slate-800">Partita {g.id}</div>
+                  <div className="text-xs text-slate-500">
+                    Stato: {g.status} • Mosse: {g.moveCount ?? 0}
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-slate-500">
+                  {g.isInvited ? "Invito" : g.isPlayer ? "Rientra" : "Apri"}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
           <div className="text-sm font-semibold text-slate-700">Crea una partita</div>
           <p className="mt-1 text-sm text-slate-600">
-            Crei una partita e vieni assegnato al ruolo scelto (prima sul Bianco).
+            Crei una partita e vieni assegnato al posto scelto (selezione colore+ruolo).
           </p>
 
           <button
@@ -137,29 +167,34 @@ export default function Home() {
             disabled={!canProceed}
             className="mt-4 w-full rounded-xl bg-slate-900 px-4 py-2.5 font-semibold text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Crea partita ({roleLabel(preferredRole)})
+            Crea partita ({slotLabelIT(preferredSlot)})
           </button>
         </div>
+      </div>
 
-        <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
-          <div className="text-sm font-semibold text-slate-700">Entra in una partita</div>
-          <p className="mt-1 text-sm text-slate-600">Incolla l’ID della partita (gameId).</p>
-
-          <input
-            value={joinId}
-            onChange={(e) => setJoinId(e.target.value)}
-            placeholder="Es. AbCdEf123..."
-            className="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-900 shadow-sm outline-none focus:border-slate-400"
-          />
-
-          <button
-            onClick={onJoin}
-            disabled={!canProceed || !joinId.trim()}
-            className="mt-3 w-full rounded-xl bg-white px-4 py-2.5 font-semibold text-slate-900 shadow-sm ring-1 ring-slate-200 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Entra come {roleLabel(preferredRole)}
-          </button>
-        </div>
+      <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
+        <div className="text-sm font-semibold text-slate-700">Storico</div>
+        {historyGames.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-600">Nessuna partita completata.</p>
+        ) : (
+          <div className="mt-3 grid gap-2">
+            {historyGames.map((g) => (
+              <button
+                key={g.id}
+                onClick={() => nav(`/game/${g.id}`)}
+                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-sm shadow-sm hover:bg-slate-50"
+              >
+                <div>
+                  <div className="font-semibold text-slate-800">Partita {g.id}</div>
+                  <div className="text-xs text-slate-500">
+                    Completata • Mosse: {g.moveCount ?? 0}
+                  </div>
+                </div>
+                <span className="text-xs font-semibold text-slate-500">Rivedi</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {msg && (
@@ -172,9 +207,9 @@ export default function Home() {
       <div className="rounded-2xl bg-white p-5 text-sm text-slate-700 shadow-sm ring-1 ring-slate-200">
         <div className="font-semibold">Come funziona</div>
         <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-600">
-          <li>Il link partita è semplicemente il <span className="font-mono text-xs">gameId</span>.</li>
+          <li>Le partite appaiono qui quando sei invitato o già giocatore.</li>
           <li>Ogni lato alterna: <b>Pedoni</b> ↔ <b>Pezzi+Re</b>.</li>
-          <li>I posti disponibili per ruolo sono 2 (Bianco e Nero).</li>
+          <li>I posti disponibili sono 4: Bianco/Nero × Pedoni/Pezzi+Re.</li>
         </ul>
       </div>
     </div>

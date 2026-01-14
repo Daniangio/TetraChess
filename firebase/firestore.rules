@@ -22,18 +22,24 @@ service cloud.firestore {
       // Create a game only if signed in.
       allow create: if isSignedIn();
 
-      // Update only if you're one of the players.
+      // Update only if you're one of the players (pre- or post-join).
       // NOTE: This doesn't fully validate chess legality (done client-side in v1).
-      allow update: if isPlayer(resource.data);
+      allow update: if isPlayer(resource.data) || isPlayer(request.resource.data);
 
-      // Optional: prevent deletes in v1
-      allow delete: if false;
+      // Allow delete only by creator.
+      allow delete: if isSignedIn() && request.auth.uid == resource.data.createdBy;
 
       match /moves/{moveId} {
         allow read: if true;
         allow create: if isSignedIn();
         allow update, delete: if false;
       }
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if false;
     }
   }
 }

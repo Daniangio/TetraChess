@@ -7,6 +7,8 @@ export type Players = {
   bOTH?: string; // Nero: Pezzi + Re
 };
 
+export type PlayerSlot = keyof Players;
+
 export type PlayerNames = Record<string, string>;
 
 export type LastMove = {
@@ -16,9 +18,17 @@ export type LastMove = {
   at: number; // ms epoch
 };
 
+export type GameResult = {
+  outcome: "checkmate" | "draw" | "stalemate" | "threefold" | "insufficient" | "fiftyMove";
+  winner?: "w" | "b";
+  byUid?: string;
+  at: number; // ms epoch
+};
+
 export type GameDoc = {
   createdAt?: any; // serverTimestamp
-  status: "lobby" | "active" | "finished";
+  createdBy?: string;
+  status: "lobby" | "active" | "completed";
   fen: string;
 
   // Alternanza: ogni lato alterna tra ruolo Pedoni e ruolo Pezzi+Re
@@ -27,6 +37,9 @@ export type GameDoc = {
 
   players: Players;
   playerNames?: PlayerNames;
+  playerUids?: string[];
+  invitedUids?: string[];
+  result?: GameResult;
 
   lastMove?: LastMove;
   moveCount?: number;
